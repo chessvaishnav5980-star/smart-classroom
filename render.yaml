@@ -1,0 +1,25 @@
+# Render Blueprint: New > Blueprint > pick this repo.
+services:
+  - type: web
+    name: smart-classroom
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    # One worker only: recognition model, activity feed and confirmation streaks live in memory.
+    startCommand: gunicorn app:app --workers 1 --threads 8 --timeout 120 --bind 0.0.0.0:$PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: APP_TZ
+        value: Asia/Kolkata
+      - key: ARDUINO_PORT
+        value: ""
+      - key: SECRET_KEY
+        generateValue: true
+      - key: APP_PASSWORD
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_KEY
+        sync: false

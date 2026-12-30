@@ -1,0 +1,10 @@
+{
+  "arduino_port": "",
+  "baud_rate": 9600,
+  "fingerprint_sensor_baud": 57600,
+  "face_threshold": 65,
+  "servo_open_seconds": 5,
+  "max_students": 127,
+  "timezone": "Asia/Kolkata",
+  "late_after": ""
+}
