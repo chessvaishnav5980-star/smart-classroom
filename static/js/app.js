@@ -64,13 +64,14 @@ function confirmBox(title, msg, okLabel = 'Confirm', danger = false) {
 }
 function showLogin() {
   if ($('#pw')) return;
-  const m = modal(`<h3>${ico('lock')} Sign in</h3><p class="muted" style="margin:6px 0">Enter the classroom password.</p>
-    <form id="loginForm"><input type="password" id="pw" placeholder="Password" autocomplete="current-password" required>
+  const m = modal(`<h3>${ico('lock')} Sign in</h3><p class="muted" style="margin:6px 0">Teachers, students and parents: enter your code and password. Head: leave the code empty.</p>
+    <form id="loginForm"><input type="text" id="lcode" placeholder="Your code (e.g. P2180015 or MHTR00)" autocomplete="username" autocapitalize="characters" style="margin-bottom:10px">
+    <input type="password" id="pw" placeholder="Password" autocomplete="current-password" required>
     <button class="btn p" style="width:100%;margin-top:14px">Sign in</button></form>`);
-  m.onclick = null; $('#pw').focus();
+  m.onclick = null; $('#lcode').focus();
   $('#loginForm').onsubmit = async e => {
     e.preventDefault();
-    try { await api('/api/login', { json: { password: $('#pw').value } }); closeModal(); await boot2(); }
+    try { await api('/api/login', { json: { code: $('#lcode').value.trim(), password: $('#pw').value } }); closeModal(); location.reload(); }
     catch (err) { toast(err.message, 'bad'); $('#pw').select(); }
   };
 }
@@ -91,7 +92,7 @@ $('#installBtn').onclick = async () => { if (deferred) { deferred.prompt(); defe
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) navigator.serviceWorker.register('/sw.js').catch(() => {});
 
 /* ---------------------------------------------------------------- router with transitions */
-const VIEWS = ['home', 'live', 'modes', 'exam', 'focus', 'quiz', 'presenter', 'schedule', 'groups', 'lesson', 'exit-ticket', 'seating', 'backup', 'homework', 'poll', 'register', 'students', 'reports', 'settings'];
+const VIEWS = ['home', 'live', 'modes', 'exam', 'focus', 'quiz', 'presenter', 'schedule', 'groups', 'lesson', 'exit-ticket', 'seating', 'backup', 'homework', 'poll', 'register', 'students', 'reports', 'settings', 'accounts', 'portal'];
 let cur = null;
 function movePill() {
   const pill = $('#pill'), a = $('#links a.on');
@@ -107,12 +108,13 @@ async function show(name) {
   $$('[data-v]').forEach(a => { const on = a.dataset.v === name; a.classList.toggle('on', on); on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); });
   movePill(); scrollTo({ top: 0, behavior: 'instant' });
   nu.classList.add('show'); document.title = 'Smart Classroom - ' + name[0].toUpperCase() + name.slice(1);
-  ({ live: liveEnter, exam: examEnter, modes: renderModes, focus: renderFocus, quiz: renderQuiz, presenter: renderPresenter, schedule: renderSchedule, groups: renderGroups, lesson: renderLesson, 'exit-ticket': renderExitTickets, seating: renderSeating, backup: renderBackup, homework: renderHomework, poll: renderPoll, register: regEnter, students: () => { stuAnim = true; renderStudents(); }, reports: repEnter, settings: renderSettings, home: renderHome })[name]?.();
+  ({ live: liveEnter, exam: examEnter, modes: renderModes, focus: renderFocus, quiz: renderQuiz, presenter: renderPresenter, schedule: renderSchedule, groups: renderGroups, lesson: renderLesson, 'exit-ticket': renderExitTickets, seating: renderSeating, backup: renderBackup, homework: renderHomework, poll: renderPoll, register: regEnter, students: () => { stuAnim = true; renderStudents(); }, reports: repEnter, settings: renderSettings, home: renderHome, accounts: accountsEnter, portal: renderPortal })[name]?.();
 }
 function route() {
   const h = location.hash;
   if (h && !h.startsWith('#/')) { if (!cur) show('home'); setTimeout(() => $(h)?.scrollIntoView({ behavior: 'smooth' }), 250); return; }
-  const n = h.replace('#/', '') || 'home';
+  let n = h.replace('#/', '') || 'home';
+  if (PORTAL()) n = 'portal';
   show(VIEWS.includes(n) ? n : 'home');
 }
 addEventListener('hashchange', route); addEventListener('resize', movePill);
@@ -126,7 +128,7 @@ function count(el, to) {
   (function f(t) { const k = Math.min(1, (t - t0) / 900), e = 1 - Math.pow(1 - k, 3); el.textContent = Math.round(from + (to - from) * e); if (k < 1) requestAnimationFrame(f); })(t0);
 }
 async function refresh() {
-  try { S = await api('/api/state'); } catch { return; }
+  try { S = await api('/api/state'); } catch (e) { if (!S) { const g = $('#stuGrid'); if (g) g.innerHTML = '<div class="card"><b>Could not load data.</b><br><span class="muted">' + esc(e.message || 'Server not responding') + '. If this keeps happening, check the Supabase keys in Render and that supabase/schema.sql was run.</span></div>'; } return; }
   loaded = true; renderHome(); renderSelectors(); updateConn(); renderControls();
   if (cur === 'students') renderStudents(); if (cur === 'settings') renderSettings(); if (cur === 'register') renderReg();
   $('#modelNote').textContent = S.model || '';
@@ -358,8 +360,9 @@ const exam = {
   stream: null, running: false, audio: null, alarmTimer: null, alarmTimeout: null, volume: .60, voiceEnabled: true,
   engine: null, session: null, alerts: [], lastEvid: 0, pollTimer: null, seen: new Set(), sig: null, ovRaf: 0
 };
-const KIND_LABEL = { no_face: 'No face visible', multi_face: 'More than one face', extra_person: 'Extra person in view', looking_away: 'Looking away from screen', looking_down: 'Looking down (notes?)', looking_up: 'Looking up', phone: 'Phone detected', device: 'Device detected', paper: 'Paper / chit detected', covered: 'Camera covered or too dark', stalled: 'Video stalled', camera_lost: 'Camera lost', tab_hidden: 'Left exam tab', fullscreen_exit: 'Exited fullscreen', paste: 'Copy / paste used', talking: 'Talking or loud noise', window_blur: 'Switched window', blocked_key: 'Blocked shortcut', right_click: 'Right-click attempted', test: 'Test alert' };
+const KIND_LABEL = { no_face: 'No face visible', multi_face: 'More than one face', extra_person: 'Extra person in view', looking_away: 'Looking away from screen', looking_down: 'Looking down (notes?)', looking_up: 'Looking up', phone: 'Phone detected', device: 'Device detected', paper: 'Paper / chit detected', covered: 'Camera covered or too dark', stalled: 'Video stalled', camera_lost: 'Camera lost', tab_hidden: 'Left exam tab', fullscreen_exit: 'Exited fullscreen', paste: 'Copy / paste used', repeat_down: 'Repeatedly looking down (copying?)', repeat_away: 'Repeatedly looking away', talking: 'Talking or loud noise', window_blur: 'Switched window', blocked_key: 'Blocked shortcut', right_click: 'Right-click attempted', test: 'Test alert' };
 function tsDate(t) { return typeof t === 'number' ? new Date(t) : new Date(t); }
+window.lightbox = lightbox; function lightbox(src) { modal(`<img src="${esc(src)}" alt="evidence" style="max-width:100%;border-radius:12px"><div class="row" style="margin-top:10px"><button class="btn" id="lbClose">Close</button></div>`); $('#lbClose').onclick = closeModal; }
 function setBanner(cls, text) { const b = $('#exBanner'); b.className = 'exban ' + cls; b.textContent = text; }
 function examStatusRows(rows) { $('#examStatus').innerHTML = rows.map(r => `<div class="fi"><span>${esc(r[0])}</span><b>${esc(String(r[1]))}</b></div>`).join(''); }
 function announceReview(message) {
@@ -418,7 +421,7 @@ function renderAlerts() {
   const box = $('#examAlerts');
   if (!exam.alerts.length) { box.innerHTML = '<p class="muted">No alerts yet.</p>'; return; }
   box.innerHTML = exam.alerts.slice(0, 80).map(a => `<div class="fi"><time>${esc(tsDate(a.ts).toLocaleTimeString())}</time><span><b>${esc(KIND_LABEL[a.kind] || a.label || a.kind)}</b>${a.severity === 'critical' ? ' <small style="color:#c53030">CRITICAL</small>' : ''}<br><small>${esc(a.detail || '')}</small></span>${a.evidence ? `<img class="exthumb" loading="lazy" data-src="/api/exam/evidence/${encodeURIComponent(a.evidence)}" alt="evidence">` : ''}</div>`).join('');
-  box.querySelectorAll('img.exthumb').forEach(im => { im.src = im.dataset.src; im.onclick = () => window.open(im.dataset.src, '_blank'); });
+  box.querySelectorAll('img.exthumb').forEach(im => { im.src = im.dataset.src; im.onclick = () => lightbox(im.dataset.src); });
   const crit = exam.alerts.filter(a => a.severity === 'critical').length;
   $('#exSum').textContent = `${exam.alerts.length} alert(s) · ${crit} critical · integrity score ${integrity()}/100`;
 }
@@ -435,15 +438,31 @@ async function pushEvent(ev) {
     const ev2 = r && r.event; if (ev2) { rec.id = ev2.id; exam.seen.add(ev2.id); if (ev2.evidence) rec.evidence = ev2.evidence; renderAlerts(); }
   } catch (e) { toast('Could not save alert: ' + e.message, 'bad'); }
 }
-function drawOverlay(s) {
+function drawOverlay(s, res) {
   const c = $('#exOv'), v = $('#examVid'); if (!c || !v.videoWidth) return;
-  c.width = v.videoWidth; c.height = v.videoHeight; const g = c.getContext('2d'); g.clearRect(0, 0, c.width, c.height);
-  g.lineWidth = Math.max(2, c.width / 240); g.font = `${Math.round(c.width / 36)}px sans-serif`;
-  (s.faces || []).forEach((f, i) => { g.strokeStyle = i ? '#ff3b3b' : '#35e0a1'; const sc = f.x <= 1.01 && f.w <= 1.01 ? [c.width, c.height] : [1, 1]; g.strokeRect(f.x * sc[0], f.y * sc[1], f.w * sc[0], f.h * sc[1]); });
-  (s.objects || []).forEach(o => { g.strokeStyle = '#ffb020'; const b = o.box; if (b) { const sc = b[2] <= 1.01 ? [c.width, c.height] : [1, 1]; g.strokeRect(b[0] * sc[0], b[1] * sc[1], b[2] * sc[0], b[3] * sc[1]); g.fillStyle = '#ffb020'; g.fillText(o.label, b[0] * sc[0], b[1] * sc[1] - 4); } });
+  const W = c.width = v.videoWidth, H = c.height = v.videoHeight, g = c.getContext('2d'), fs = Math.max(13, Math.round(W / 38));
+  g.clearRect(0, 0, W, H); g.lineWidth = Math.max(2, W / 230); g.font = `700 ${fs}px system-ui,sans-serif`; g.textBaseline = 'top';
+  const mx = (x, w) => W - (x + w) * W;                       /* the video is shown mirrored, so mirror the boxes (text stays readable) */
+  const tag = (x, y, text, col) => { const tw = g.measureText(text).width + 12; g.fillStyle = col; g.fillRect(x, Math.max(0, y - fs - 8), tw, fs + 8); g.fillStyle = '#fff'; g.fillText(text, x + 6, Math.max(0, y - fs - 8) + 4); };
+  const act = new Set(res ? res.active : []);
+  (s.faces || []).forEach((f, i) => {
+    const bad = i > 0 || act.has('looking_away') || act.has('looking_down') || act.has('looking_up') || act.has('repeat_down') || act.has('repeat_away');
+    const col = i > 0 ? '#e53e3e' : bad ? '#e53e3e' : (res && res.pose && res.pose !== 'Facing screen') ? '#dd8a00' : '#1fbf84';
+    g.strokeStyle = col; const x = mx(f.x, f.w), y = f.y * H; g.strokeRect(x, y, f.w * W, f.h * H);
+    const p = f.pose; let lab = i > 0 ? 'EXTRA PERSON' : (res ? res.pose : 'Face');
+    if (i === 0 && p && res) { const sg = res.signals; lab += `  ·  turn ${Math.round(sg.dyaw)}°  tilt ${Math.round(sg.dpitch)}°`; }
+    tag(x, y, lab, col);
+    if (p && i === 0) { g.fillStyle = col; const cx = x + f.w * W / 2, cy = y + f.h * H * .42; g.beginPath(); g.arc(cx + (-(p.gx || 0)) * f.w * W * .6, cy + (p.gy || 0) * f.h * H * .5, Math.max(3, W / 120), 0, 7); g.fill(); }
+  });
+  (s.objects || []).forEach(o => {
+    if (o.label === 'person') return; const hot = ['cell phone', 'book', 'laptop', 'tv', 'remote'].includes(o.label), b = o.box;
+    g.strokeStyle = hot ? '#e53e3e' : '#8899aa'; const x = mx(b[0], b[2]); g.strokeRect(x, b[1] * H, b[2] * W, b[3] * H); tag(x, b[1] * H, `${o.label.toUpperCase()} ${Math.round(o.score * 100)}%`, hot ? '#e53e3e' : '#667788');
+  });
+  if (s.paper && s.paper.box && (s.paper.present || s.paper.score > .25)) { const b = s.paper.box; g.strokeStyle = s.paper.present ? '#e53e3e' : '#dd8a00'; g.setLineDash([8, 5]); const x = mx(b[0], b[2]); g.strokeRect(x, b[1] * H, b[2] * W, b[3] * H); g.setLineDash([]); tag(x, b[1] * H, s.paper.present ? 'PAPER / CHIT' : 'possible paper', s.paper.present ? '#e53e3e' : '#dd8a00'); }
+  if (res && res.pending && res.pending.length) { const t = res.pending.map(p => `${KIND_LABEL[p.kind] || p.kind} ${p.secs}/${p.hold}s`).join('   '); g.fillStyle = '#000a'; g.fillRect(0, H - fs - 14, W, fs + 14); g.fillStyle = '#ffd36b'; g.fillText('⏱ ' + t, 10, H - fs - 8); }
 }
 function onSample(s, res) {
-  drawOverlay(s);
+  drawOverlay(s, res);
   if (!res) return;
   const f = (s.faces || [])[0], p = f && f.pose;
   const cls = res.status === 'alert' ? 'alert' : res.status === 'warn' ? 'warn' : 'secure';
@@ -456,11 +475,15 @@ function onSample(s, res) {
     ['Objects', (s.objects || []).map(o => o.label).join(', ') || 'none'],
     ['Paper score', s.paper ? (s.paper.present ? 'PRESENT ' : '') + (s.paper.score ?? 0).toFixed?.(2) : '—'],
     ['Light', s.luma ? Math.round(s.luma.mean) : '—'],
+    ['Looking', res.pose + (res.pending && res.pending.length ? ' (' + res.pending.map(p => (KIND_LABEL[p.kind] || p.kind) + ' ' + p.secs + 's').join(', ') + ')' : '')],
+    ['Glances / min', `down ${res.signals.rep_down ?? 0}s · away ${res.signals.rep_away ?? 0}s`],
+    ['Speed', exam.engine.fps ? exam.engine.fps.toFixed(1) + ' checks/s' : '—'],
     ['Active signals', (res.active || []).map(k => KIND_LABEL[k] || k).join(', ') || 'none']
   ]);
 }
 async function examEnter() {
   examStatusRows([['Engine', 'Not started'], ['Camera', 'Off']]);
+  $('#exStuList').innerHTML = (S?.students || []).map(s => `<option value="${esc(s.student_id)}">${esc(s.name)}</option>`).join('');
   silenceStatus(); loadPast();
 }
 function examLeave() { stopExam(true); stopSilence(); stopAlarm(); }
@@ -492,10 +515,10 @@ async function startExam() {
     let cal = await eng.calibrate(3200);
     if (!cal.ok) { setBanner('warn', 'CALIBRATING · ' + (cal.reasons || []).join('; ') + ' — retrying'); cal = await eng.calibrate(3500); }
     if (!cal.ok) throw new Error('Calibration failed: ' + ((cal.reasons || []).join('; ') || 'face not clearly visible') + '. Sit centred, in good light, alone in view.');
-    const s = await api('/api/exam/session', { json: { strictness: $('#exStrict').value, candidate: $('#exCand').value.trim() } });
+    const s = await api('/api/exam/session', { json: { strictness: $('#exStrict').value, candidate: $('#exCand').value.trim(), student_code: $('#exStu').value.trim() } });
     exam.session = (s.session || s).id; exam.alerts = []; exam.seen = new Set(); renderAlerts();
     $('#exCsv').href = '/api/exam/report.csv?session_id=' + exam.session;
-    exam.running = true; eng.loop(); $('#examStop').disabled = false;
+    exam.running = true; eng.loop(); $('#exRecal').disabled = false; $('#examStop').disabled = false;
     $('#examDot').className = 'dot on'; $('#examState').textContent = 'Exam mode active';
     setBanner('secure', 'SECURE · monitoring');
     exam.pollTimer = setInterval(pollEvents, 5000);
@@ -529,12 +552,43 @@ async function stopExam(silent) {
   stopStream(exam.stream); exam.stream = null; $('#examVid').srcObject = null;
   try { if (document.fullscreenElement) document.exitFullscreen(); } catch (_) {}
   const c = $('#exOv'); if (c) c.getContext('2d').clearRect(0, 0, c.width, c.height);
-  $('#examPh').hidden = false; $('#examStart').disabled = false; $('#examStop').disabled = true;
+  $('#examPh').hidden = false; $('#examStart').disabled = false; $('#examStop').disabled = true; $('#exRecal').disabled = true;
   $('#examDot').className = 'dot'; $('#examState').textContent = 'Exam mode off';
   if (!silent || wasRunning) setBanner('idle', 'IDLE · press Start');
   if (sid) { try { await api('/api/exam/session', { json: { action: 'end', id: sid } }); } catch (_) {} loadPast(); }
 }
 $('#examStart').onclick = startExam;
+$('#exRecal').onclick = async () => {
+  if (!exam.engine) return; const b = $('#exRecal'); b.disabled = true; setBanner('warn', 'RECALIBRATING · look straight at the screen');
+  try { const c = await exam.engine.recalibrate(3200); toast(c.ok ? 'Recalibrated' : 'Not recalibrated: ' + (c.reasons || []).join('; '), c.ok ? undefined : 'warn'); }
+  finally { b.disabled = false; setBanner('secure', 'SECURE · monitoring'); }
+};
+$('#exCheck').onclick = async () => {
+  if (exam.running) return toast('Press "End & save session" first.', 'warn');
+  const out = [], add = (ok, t, d) => out.push(`<div class="fi"><span>${ok === true ? '✅' : ok === false ? '❌' : '⚠️'} <b>${esc(t)}</b><br><small>${esc(d || '')}</small></span></div>`), show = () => { $('#examStatus').innerHTML = out.join(''); };
+  $('#exCheck').disabled = true; setBanner('warn', 'CHECKING SETUP…'); let st = null, eng = null;
+  try {
+    add(window.isSecureContext, 'Secure connection (https)', window.isSecureContext ? 'OK' : 'Camera needs https or localhost'); show();
+    add(!!window.Proctor, 'Anti-cheat engine loaded', window.Proctor ? 'OK' : 'proctor.js missing: re-upload static/js'); show();
+    try { st = await openStream($('#examVid')); $('#examPh').hidden = true; add(true, 'Camera', st.getVideoTracks()[0].label || 'working'); } catch (e) { add(false, 'Camera', e.name === 'NotAllowedError' ? 'Permission denied: click the camera icon in the address bar and Allow' : e.message); }
+    show();
+    eng = new Proctor.Engine({ base: '/vendor/human/', profile: 'strict', onEngine: () => {} });
+    const miss = await eng.diagnose(); add(!miss.length, 'Detector files on website', miss.length ? 'Missing: ' + miss.join(', ') + ' — upload static/vendor to GitHub' : 'All 9 files found'); show();
+    if (!miss.length && st) {
+      try {
+        const t0 = performance.now(); await eng.start($('#examVid')); const load = (performance.now() - t0) / 1000; add(true, 'AI detector started', `${eng.backend} backend, loaded in ${load.toFixed(1)} s`); show();
+        const t1 = performance.now(), smp = []; for (let i = 0; i < 4; i++) smp.push(await eng.sample()); const per = (performance.now() - t1) / 4 / 1000;
+        add(per < 1.2 ? true : null, 'Speed', `${per.toFixed(2)} s per check` + (per >= 1.2 ? ' — slow computer: use Standard strictness or close other tabs' : '')); 
+        const m = smp[smp.length - 1], n = m.faces.length;
+        add(n === 1, 'Face', n === 1 ? 'One face found' : n ? n + ' faces in view: only the candidate should be visible' : 'No face found: sit in front of the camera with light on your face');
+        add(m.luma.mean > 60 && m.luma.mean < 220 ? true : null, 'Lighting', 'Brightness ' + Math.round(m.luma.mean) + ' (ideal 80–200)');
+        if (n === 1 && m.faces[0].pose) add(m.faces[0].pose.ear != null, 'Eyes / head-pose tracking', m.faces[0].pose.ear != null ? 'Working' : 'Eyes not tracked: improve light');
+        add(document.documentElement.requestFullscreen ? true : null, 'Full screen', document.documentElement.requestFullscreen ? 'Supported' : 'Not supported in this browser');
+      } catch (e) { add(false, 'AI detector', e.message); }
+    }
+    show(); const bad = out.filter(x => x.includes('❌')).length; setBanner(bad ? 'alert' : 'secure', bad ? 'SETUP PROBLEM · see list on the right' : 'SETUP OK · ready to start');
+  } finally { try { eng && eng.stop(); } catch (_) {} stopStream(st); $('#examVid').srcObject = null; $('#examPh').hidden = false; $('#exCheck').disabled = false; }
+};
 $('#examStop').onclick = () => { stopExam(); toast('Session saved'); };
 $('#exSim').onclick = () => { ensureExamAudio(); pushEvent({ kind: 'test', severity: 'critical', detail: 'Simulated alert' }); };
 $('#alarmTest').onclick = () => { ensureExamAudio(); exam.voiceEnabled = true; alarmTone(); announceReview('Voice alerts are working.'); };
@@ -1260,7 +1314,9 @@ $('#stuForm').onsubmit = async e => {
   e.preventDefault();
   try {
     const r = await api('/api/students', { json: { student_id: $('#fSid').value.trim(), name: $('#fName').value.trim(), servo: +$('#fServo').value, fingerprint_id: +$('#fFp').value } });
-    toast('Saved ' + r.student.name); sel = r.student.student_id; ls.set('sel', sel); $('#stuForm').reset(); delete $('#fFp').dataset.touched; await refresh(); regEnter();
+    toast('Saved ' + r.student.name);
+    try { const pv = await api('/api/accounts/provision', { json: { student_id: r.student.student_id, parent_name: $('#fPName').value.trim(), parent_phone: $('#fPPhone').value.trim(), parent_email: $('#fPMail').value.trim() } }); showCreds('Logins for ' + pv.student, pv.credentials); } catch (pe) { toast('Student saved, but logins failed: ' + pe.message, 'bad'); }
+    sel = r.student.student_id; ls.set('sel', sel); $('#stuForm').reset(); delete $('#fFp').dataset.touched; await refresh(); regEnter();
   } catch (err) { toast(err.message, 'bad'); }
 };
 $('#regCamBtn').onclick = async () => {
@@ -1529,18 +1585,86 @@ function renderSettings() {
 
 /* ---------------------------------------------------------------- boot */
 async function boot2() {
+  if (PORTAL()) { document.body.classList.add('portal'); $('#logoutBtn').hidden = false; route(); return; }
   await refresh(); route(); $('#logoutBtn').hidden = !authRequired;
   pollEvents(); renderToday();
-  if (!window.__timers) { window.__timers = 1; setInterval(pollEvents, 1500); setInterval(refresh, 9000); }
+  if (!window.__timers) { window.__timers = 1; setInterval(() => { if (!document.hidden) pollEvents(); }, 4000); setInterval(() => { if (!document.hidden) refresh(); }, 15000); }
   if ('serial' in navigator) navigator.serial.getPorts().then(p => { if (p[0] && !ser.on) serOpen(p[0]).catch(() => {}); }).catch(() => {});
 }
 let authRequired = false;
 $('#logoutBtn').onclick = async () => { await api('/api/logout', { method: 'POST' }); location.reload(); };
-(async () => {
-  route();
+
+/* ---------------------------------------------------------------- roles: accounts, behaviour notes, parent/student portal */
+let ROLE = 'head', WHO = {};
+const PORTAL = () => ROLE === 'student' || ROLE === 'parent';
+const fmtDT = t => { const d = new Date(t); return isNaN(d) ? '' : d.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }); };
+function showCreds(title, list) {
+  const rows = list.map(c => `<div class="card" style="margin:10px 0;padding:14px"><b>${esc(c.role[0].toUpperCase() + c.role.slice(1))}: ${esc(c.name || '')}</b><br>Login code: <code style="font-size:1.1rem"><b>${esc(c.login || c.code)}</b></code><br>Password: <code style="font-size:1.1rem"><b>${esc(c.password)}</b></code></div>`).join('') || '<p class="muted">Nothing new was created (accounts already exist). Use “Reset” to issue a new password.</p>';
+  modal(`<h3>${esc(title)}</h3><p class="muted">Write these down or print now. Passwords are stored scrambled, so they cannot be shown again (only reset).</p>${rows}<div class="row" style="margin-top:12px;gap:10px"><button class="btn p" id="credPrint">Print</button><button class="btn" id="credClose">Done</button></div>`);
+  $('#credClose').onclick = closeModal;
+  $('#credPrint').onclick = () => { const w = open('', '_blank'); w.document.write('<title>Login details</title><body style="font:16px system-ui;padding:24px"><h2>Smart Classroom login</h2>' + rows.replace(/class="card"/g, 'style="border:1px solid #999;border-radius:8px;margin:10px 0;padding:12px"') + '<p>Open the school website and sign in with the code and password above.</p>'); w.document.close(); w.print(); };
+}
+async function accountsEnter() {
+  $('#acTeacherCard').hidden = ROLE !== 'head';
+  const fill = () => { $('#nStu').innerHTML = (S?.students || []).map(s => `<option value="${esc(s.student_id)}">${esc(s.student_id)} · ${esc(s.name)}</option>`).join(''); };
+  fill(); await Promise.all([loadAccounts(), loadNotes()]);
+}
+async function loadAccounts() {
   try {
-    const s = await api('/api/session'); authRequired = s.auth_required;
-    if (s.auth_required && !s.logged_in) { showLogin(); return; }
+    const { accounts } = await api('/api/accounts');
+    const tr = a => `<tr><td><b>${esc(a.code)}</b></td><td>${esc(a.role)}</td><td>${esc(a.name)}${a.phone ? '<br><small>' + esc(a.phone) + '</small>' : ''}</td><td style="text-align:right"><button class="btn sm" data-reset="${esc(a.code)}">Reset password</button> <button class="btn sm d" data-del="${esc(a.code)}">Remove</button></td></tr>`;
+    const t = accounts.filter(a => a.role === 'teacher'), o = accounts.filter(a => a.role !== 'teacher');
+    $('#acTeachers').innerHTML = t.length ? `<table class="tbl"><tbody>${t.map(tr).join('')}</tbody></table>` : '<p class="muted">No teacher accounts yet.</p>';
+    $('#acOthers').innerHTML = o.length ? `<table class="tbl"><tbody>${o.map(tr).join('')}</tbody></table>` : '<p class="muted">Logins are created when you register a student.</p>';
+  } catch (e) { $('#acOthers').innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
+}
+async function loadNotes() {
+  try {
+    const { notes } = await api('/api/notes');
+    $('#nList').innerHTML = notes.length ? notes.slice(0, 40).map(n => `<div class="fi"><time>${esc(fmtDT(n.ts))}</time><span><b>${esc(n.student)}</b> <small class="tg">${esc(n.kind)}</small><br>${esc(n.note)}<br><small>by ${esc(n.author)}</small></span><button class="btn sm d" data-ndel="${esc(n.id)}">x</button></div>`).join('') : '<p class="muted">No notes yet.</p>';
+  } catch (e) { $('#nList').innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
+}
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-reset],[data-del],[data-ndel]'); if (!b) return;
+  try {
+    if (b.dataset.reset) { const r = await api('/api/accounts/' + encodeURIComponent(b.dataset.reset) + '/reset', { method: 'POST' }); showCreds('New password', [{ role: r.role, name: r.name, login: r.code, password: r.password }]); }
+    else if (b.dataset.del) { if (!await confirmBox('Remove account', 'Remove ' + b.dataset.del + '? They will no longer be able to sign in.', 'Remove', true)) return; await api('/api/accounts/' + encodeURIComponent(b.dataset.del), { method: 'DELETE' }); loadAccounts(); }
+    else { await api('/api/notes/' + b.dataset.ndel, { method: 'DELETE' }); loadNotes(); }
+  } catch (err) { toast(err.message, 'bad'); }
+});
+$('#acTeacherForm').onsubmit = async e => {
+  e.preventDefault();
+  try { const r = await api('/api/accounts', { json: { code: $('#tCode').value.trim(), name: $('#tName').value.trim() } }); showCreds('Teacher account created', [{ role: 'teacher', name: r.name, login: r.code, password: r.password }]); $('#acTeacherForm').reset(); loadAccounts(); }
+  catch (err) { toast(err.message, 'bad'); }
+};
+$('#noteForm').onsubmit = async e => {
+  e.preventDefault();
+  try { await api('/api/notes', { json: { student_id: $('#nStu').value, kind: $('#nKind').value, note: $('#nText').value } }); $('#nText').value = ''; toast('Note saved'); loadNotes(); }
+  catch (err) { toast(err.message, 'bad'); }
+};
+async function renderPortal() {
+  const box = $('#portalBody'); box.innerHTML = '<p class="muted">Loading…</p>';
+  try {
+    const d = await api('/api/me/summary'), a = d.attendance;
+    $('#portalTitle').textContent = (d.role === 'parent' ? 'Parent view · ' : 'My record · ') + d.student.name;
+    $('#portalSub').textContent = 'Student code ' + d.student.id + ' · signed in as ' + (d.viewer || WHO.name || '');
+    const stat = (n, l) => `<div class="card" style="text-align:center"><div style="font-size:2rem;font-weight:800">${n}</div><div class="muted">${l}</div></div>`;
+    const beh = d.behavior.length ? d.behavior.map(n => `<div class="fi"><time>${esc(fmtDT(n.ts))}</time><span><b>${n.kind === 'positive' ? '👍 Positive' : n.kind === 'concern' ? '⚠ Concern' : 'Note'}</b><br>${esc(n.note)}<br><small>by ${esc(n.author)}</small></span></div>`).join('') : '<p class="muted">No notes from teachers yet.</p>';
+    const days = a.days.length ? a.days.slice(0, 45).map(x => `<div class="fi"><time>${esc(x.date)}</time><span><b style="color:${x.status === 'Absent' ? '#c53030' : x.status === 'Late' ? '#b7791f' : '#12805c'}">${esc(x.status)}</b>${x.time ? ' · ' + esc(x.time) : ''}${x.method ? ' · ' + esc(x.method) : ''}</span></div>`).join('') : '<p class="muted">No class days recorded yet.</p>';
+    let ex = '';
+    if (d.role === 'parent') {
+      ex = `<div class="card" style="margin-top:18px"><h3>Exam integrity alerts</h3><p class="muted">Automatic alerts raised by the exam camera, with a still photo. They are prompts for the teacher to review, not proof of cheating.</p>` +
+        (d.exams.length ? d.exams.map(s => `<h4 style="margin:14px 0 6px">${esc(fmtDT(s.started_at))} · ${esc(s.strictness || '')} · ${s.events.length} alert(s)</h4>` + (s.events.length ? s.events.map(v => `<div class="fi"><time>${esc(fmtDT(v.ts))}</time><span><b>${esc(v.label || v.kind)}</b>${v.severity === 'critical' ? ' <small style="color:#c53030">CRITICAL</small>' : ''}<br><small>${esc(v.detail || '')}</small></span>${v.evidence ? `<img class="exthumb" loading="lazy" src="/api/exam/evidence/${encodeURIComponent(v.evidence)}" onclick="lightbox(this.src)" alt="evidence photo">` : ''}</div>`).join('') : '<p class="muted">No alerts. 👍</p>')).join('') : '<p class="muted">No monitored exams yet.</p>') + '</div>';
+    }
+    box.innerHTML = `<div class="grid g3">${stat(a.percent == null ? '–' : a.percent + '%', 'Attendance (90 days)')}${stat(a.present + '/' + a.total, 'Days present')}${stat(a.late, 'Times late')}</div>
+      <div class="grid g2" style="margin-top:18px;align-items:start"><div class="card"><h3>Attendance</h3><div class="feed" style="max-height:420px;overflow:auto">${days}</div></div><div class="card"><h3>Behaviour &amp; teacher notes</h3><div class="feed" style="max-height:420px;overflow:auto">${beh}</div></div></div>${ex}`;
+  } catch (e) { box.innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
+}
+(async () => {
+  try {
+    const s = await api('/api/session'); authRequired = s.auth_required; ROLE = s.role || 'head'; WHO = s;
+    if (s.auth_required && !s.logged_in) { route(); showLogin(); return; }
+    if (ROLE === 'teacher') document.body.classList.add('teacher');
   } catch {}
   await boot2();
 })();

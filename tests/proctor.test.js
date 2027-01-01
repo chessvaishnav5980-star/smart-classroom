@@ -21,3 +21,18 @@ test('paper heuristic finds a new white sheet but ignores a static scene', () =>
   const wallBase = P.paperAnalysis(mk(true), W, H, [], null).mask; assert.equal(P.paperAnalysis(mk(true), W, H, [], wallBase).present, false);
 });
 test('calibration rejects two faces and accepts one', () => { const s = n => Array.from({ length: 10 }, () => ({ faces: Array.from({ length: n }, () => face()) })); assert.equal(P.calibrate(s(2)).ok, false); assert.equal(P.calibrate(s(1)).ok, true); assert.equal(P.calibrate(s(0)).ok, false); });
+
+test('many short glances down add up to a copying alert even with no object seen', () => {
+  const g = t => ({ faces: [face({ pose: { pitch: Math.floor(t / 1500) % 2 ? 18 : 0 } })] });
+  assert.ok(kinds(run('strict', g, 40).ev).includes('repeat_down'));
+  assert.deepEqual(run('strict', () => ({}), 120).ev, []);
+});
+test('a book at 30% confidence is caught in strict but not standard', () => {
+  const o = () => ({ objects: [{ label: 'book', score: .3 }] });
+  assert.ok(kinds(run('strict', o, 3).ev).includes('device')); assert.deepEqual(run('standard', o, 10).ev, []);
+});
+test('new sheet against a white wall is found through brightness change', () => {
+  const W = 96, H = 72, mk = (sheet, v) => { const a = new Uint8ClampedArray(W * H * 4); for (let p = 0; p < W * H; p++) { const x = p % W, y = (p / W) | 0, on = sheet && x > 40 && x < 70 && y > 25 && y < 55, c = on ? 250 : v; a.set([c, c, c, 255], p * 4); } return a; };
+  const b = P.paperAnalysis(mk(false, 200), W, H, [], null);
+  assert.equal(P.paperAnalysis(mk(true, 200), W, H, [], b.mask, b.lum, .007).present, true);
+});

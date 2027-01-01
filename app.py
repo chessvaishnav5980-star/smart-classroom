@@ -1,5 +1,5 @@
 """Smart Classroom - Face + Fingerprint Attendance (Flask backend)."""
-import base64, csv, gzip, io, json, os, re, secrets, threading, time
+import base64, csv, gzip, hashlib, hmac, io, json, os, re, secrets, threading, time
 from collections import deque
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -171,6 +171,8 @@ def finish(resp):
         resp.headers["Cache-Control"] = "public, max-age=86400"
     else:
         resp.headers.setdefault("Cache-Control", "no-cache")  # revalidate with ETag, so deploys show up at once
+    if p.endswith((".js", ".css")) and not p.startswith("/api/") and "vendor" not in p:
+        resp.headers["Cache-Control"] = "public, max-age=300, must-revalidate"
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("Referrer-Policy", "same-origin")
     resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
@@ -201,6 +203,9 @@ def guard():
         return
     if not session.get("ok"):
         return jsonify(error="Login required", login=True), 401
+    if session.get("role") in ("student", "parent"):
+        if not (request.path.startswith("/api/me/") or request.path == "/api/logout" or request.path.startswith("/api/exam/evidence/")):
+            return jsonify(error="Not allowed for this account"), 403
 
 
 fails = {}  # ip -> [count, first_failure_time]
@@ -212,14 +217,30 @@ def login():
     n, t0 = fails.get(ip, (0, 0))
     if n >= 5 and time.time() - t0 < 300:
         return jsonify(error="Too many attempts. Try again in a few minutes."), 429
-    pw = (request.get_json(silent=True) or {}).get("password", "")
+    d = request.get_json(silent=True) or {}
+    pw, code = str(d.get("password", "")), str(d.get("code", "")).strip().upper()
+    if code and code != "HEAD":
+        try:
+            acct = accounts().get(code)
+        except Exception:
+            return jsonify(error="Accounts are temporarily unavailable. Try again."), 503
+        if not acct or not check_pw(pw, acct.get("pw", "")):
+            fails[ip] = (n + 1, t0 if n and time.time() - t0 < 300 else time.time())
+            time.sleep(0.6)
+            return jsonify(error="Wrong code or password"), 403
+        fails.pop(ip, None)
+        session.clear()
+        session.permanent = True
+        session.update(ok=True, role=acct["role"], code=code, name=acct.get("name", code))
+        return jsonify(ok=True, role=acct["role"], name=acct.get("name", code))
     if PASSWORD and not secrets.compare_digest(pw, PASSWORD):
         fails[ip] = (n + 1, t0 if n and time.time() - t0 < 300 else time.time())
         time.sleep(0.6)
         return jsonify(error="Wrong password"), 403
     fails.pop(ip, None)
-    session["ok"] = True
-    return jsonify(ok=True)
+    session.clear()
+    session.update(ok=True, role="head", code="HEAD", name="Head")
+    return jsonify(ok=True, role="head", name="Head")
 
 
 @app.post("/api/logout")
@@ -230,7 +251,9 @@ def logout():
 
 @app.get("/api/session")
 def sess():
-    return jsonify(auth_required=bool(PASSWORD), logged_in=(not PASSWORD and not LOCKED) or bool(session.get("ok")), setup_required=LOCKED)
+    ok = (not PASSWORD and not LOCKED) or bool(session.get("ok"))
+    return jsonify(auth_required=bool(PASSWORD), logged_in=ok, setup_required=LOCKED,
+                   role=session.get("role", "head") if ok else None, name=session.get("name", ""), code=session.get("code", ""))
 
 
 @app.get("/api/health")
@@ -255,7 +278,7 @@ def get_state():
                "with_face": sum(1 for s in studs if s["faces"]), "with_finger": sum(1 for s in studs if s.get("fingerprint_id"))},
         last_match=state["last_match"], events=list(events)[:40],
         device={"port": cfg["arduino_port"], "configured": bridge.configured, "connected": bridge.connected,
-                "error": bridge.error, "ports": bridge.ports()},
+                "error": bridge.error, "ports": [] if os.environ.get("RENDER") else bridge.ports()},
         model=engine.note, storage=store.kind, today=today(), timezone=cfg["timezone"],
         threshold=cfg["face_threshold"], late_after=cfg["late_after"], open=state["open"], notice=state["notice"], now=now().strftime("%H:%M:%S"))
 
@@ -265,9 +288,8 @@ def get_events():
     since = int(request.args.get("since", 0))
     with ev_lock:
         new = [e for e in events if e["id"] > since]
-    studs, present = build_students()
     return jsonify(events=new[::-1], last=ev_counter[0], last_match=state["last_match"],
-                   present=len(present), registered=len(studs), connected=bridge.connected)
+                   present=len(present_today()), registered=len(students()), connected=bridge.connected)
 
 
 # ---------------------------------------------------------------- students
@@ -635,7 +657,8 @@ def exam_session():
         return jsonify(session=row)
     strict = d.get("strictness") if d.get("strictness") in ("standard", "strict", "maximum") else "strict"
     row = {"id": secrets.token_hex(6), "started_at": now().isoformat(timespec="seconds"), "ended_at": None,
-           "candidate": str(d.get("candidate") or "")[:60], "strictness": strict, "summary": None}
+           "candidate": str(d.get("candidate") or "")[:60], "strictness": strict, "summary": None,
+           "student_code": (str(d.get("student_code") or "").strip()[:24] or None)}
     store.exam_session_save(row)
     EXAM["id"] = row["id"]
     log(f"Anti-cheat session started ({strict})", "info")
@@ -687,6 +710,11 @@ def exam_events():
 def exam_evidence(name):
     if not re.fullmatch(r"[0-9a-f]{12}_[0-9a-f]{10}\.jpg", name):
         return jsonify(error="Not found"), 404
+    if session.get("role") in ("student", "parent"):
+        acct = accounts().get(session.get("code", ""), {})
+        sess_row = next((r for r in store.exam_sessions() if r["id"] == name[:12]), None)
+        if session.get("role") != "parent" or not sess_row or sess_row.get("student_code") != acct.get("ward"):
+            return jsonify(error="Not found"), 404
     data = store.evidence_get(name)
     if data is None:
         return jsonify(error="Not found"), 404
@@ -726,6 +754,229 @@ def _hook_threads(args):
 threading.excepthook = _hook_threads
 
 # ---------------------------------------------------------------- pages
+# ---------------------------------------------------------------- accounts, roles, notes, portal
+_acct = {"d": None, "n": None}
+_alock = threading.RLock()
+PW_ALPHA = "abcdefghjkmnpqrstuvwxyz23456789"
+CODE_RE = re.compile(r"^[A-Za-z0-9_-]{3,24}$")
+
+
+def accounts():
+    with _alock:
+        if _acct["d"] is None:
+            _acct["d"] = store.kv_get("accounts", {}, strict=True) or {}
+        return _acct["d"]
+
+
+def notes_list():
+    with _alock:
+        if _acct["n"] is None:
+            _acct["n"] = store.kv_get("notes", [], strict=True) or []
+        return _acct["n"]
+
+
+def save_accounts():
+    store.kv_put("accounts", _acct["d"])
+
+
+def save_notes():
+    _acct["n"] = _acct["n"][-5000:]
+    store.kv_put("notes", _acct["n"])
+
+
+def hash_pw(pw):
+    salt = secrets.token_hex(8)
+    return salt + "$" + hashlib.pbkdf2_hmac("sha256", pw.encode(), salt.encode(), 60000).hex()
+
+
+def check_pw(pw, stored):
+    try:
+        salt, h = stored.split("$", 1)
+        return hmac.compare_digest(hashlib.pbkdf2_hmac("sha256", pw.encode(), salt.encode(), 60000).hex(), h)
+    except Exception:
+        return False
+
+
+def gen_pw():
+    return "".join(secrets.choice(PW_ALPHA) for _ in range(8))
+
+
+def role():
+    return session.get("role", "head") if (PASSWORD and session.get("ok")) or not PASSWORD else None
+
+
+def need_staff():
+    if role() not in ("head", "teacher"):
+        return jsonify(error="Teachers only"), 403
+
+
+def public_acct(code, a):
+    return {"code": code, "role": a["role"], "name": a.get("name", ""), "ward": a.get("ward"), "phone": a.get("phone", ""),
+            "email": a.get("email", ""), "created": a.get("created", "")}
+
+
+def make_acct(code, rl, name, ward=None, phone="", email="", pw=None):
+    pw = pw or gen_pw()
+    accounts()[code.upper()] = {"role": rl, "name": name, "ward": ward, "phone": phone, "email": email,
+                                "pw": hash_pw(pw), "created": now().isoformat(timespec="seconds")}
+    return pw
+
+
+@app.get("/api/accounts")
+def acct_list():
+    if (e := need_staff()):
+        return e
+    try:
+        return jsonify(accounts=[public_acct(c, a) for c, a in sorted(accounts().items())])
+    except Exception as ex:
+        return jsonify(error="Accounts unavailable: " + str(ex)), 503
+
+
+@app.post("/api/accounts")
+def acct_create():
+    """Head creates teacher accounts (e.g. MHTR00). Students/parents come from /provision."""
+    if role() != "head":
+        return jsonify(error="Only the head can create teacher accounts"), 403
+    d = request.get_json(silent=True) or {}
+    code, name = str(d.get("code", "")).strip().upper(), str(d.get("name", "")).strip()[:60]
+    if not CODE_RE.match(code) or code == "HEAD" or not name:
+        return jsonify(error="Enter a name and a code of 3-24 letters/numbers (e.g. MHTR00)"), 400
+    with _alock:
+        if code in accounts():
+            return jsonify(error="That code already exists"), 409
+        pw = make_acct(code, "teacher", name)
+        save_accounts()
+    return jsonify(code=code, name=name, role="teacher", password=pw), 201
+
+
+@app.post("/api/accounts/provision")
+def acct_provision():
+    """Create/reset the student login (code = student ID) and the parent login (PAR-<ID>) for one student."""
+    if (e := need_staff()):
+        return e
+    d = request.get_json(silent=True) or {}
+    stu = find_student(str(d.get("student_id", "")).strip())
+    if not stu:
+        return jsonify(error="Unknown student"), 404
+    sid, out = stu["student_id"], []
+    pname, phone, email = str(d.get("parent_name") or "").strip()[:60], str(d.get("parent_phone") or "").strip()[:20], str(d.get("parent_email") or "").strip()[:80]
+    reset = bool(d.get("reset"))
+    with _alock:
+        ac = accounts()
+        sc, pc = sid.upper(), "PAR-" + sid.upper()
+        if sc not in ac or reset:
+            out.append({"role": "student", "code": sid, "login": sid, "name": stu["name"], "password": make_acct(sc, "student", stu["name"], ward=sid)})
+        if pname or pc in ac:
+            if pc not in ac or reset:
+                out.append({"role": "parent", "code": pc, "login": pc, "name": pname or "Parent of " + stu["name"],
+                            "password": make_acct(pc, "parent", pname or "Parent of " + stu["name"], ward=sid, phone=phone, email=email)})
+            else:  # update contact details only
+                ac[pc].update({k: v for k, v in (("name", pname), ("phone", phone), ("email", email)) if v})
+        save_accounts()
+    return jsonify(student=stu["name"], credentials=out)
+
+
+@app.post("/api/accounts/<code>/reset")
+def acct_reset(code):
+    if (e := need_staff()):
+        return e
+    code = code.upper()
+    with _alock:
+        a = accounts().get(code)
+        if not a:
+            return jsonify(error="Not found"), 404
+        if a["role"] == "teacher" and role() != "head":
+            return jsonify(error="Only the head can reset a teacher"), 403
+        pw = gen_pw()
+        a["pw"] = hash_pw(pw)
+        save_accounts()
+    return jsonify(code=code, name=a.get("name"), role=a["role"], password=pw)
+
+
+@app.delete("/api/accounts/<code>")
+def acct_delete(code):
+    if (e := need_staff()):
+        return e
+    code = code.upper()
+    with _alock:
+        a = accounts().get(code)
+        if not a:
+            return jsonify(error="Not found"), 404
+        if a["role"] == "teacher" and role() != "head":
+            return jsonify(error="Only the head can remove a teacher"), 403
+        accounts().pop(code)
+        save_accounts()
+    return jsonify(ok=True)
+
+
+@app.get("/api/notes")
+def notes_get():
+    if (e := need_staff()):
+        return e
+    sid = request.args.get("student_id", "")
+    rows = [n for n in notes_list() if not sid or n["student_id"] == sid]
+    return jsonify(notes=rows[-200:][::-1])
+
+
+@app.post("/api/notes")
+def notes_add():
+    if (e := need_staff()):
+        return e
+    d = request.get_json(silent=True) or {}
+    stu, text = find_student(str(d.get("student_id", ""))), str(d.get("note", "")).strip()[:500]
+    kind = d.get("kind") if d.get("kind") in ("positive", "concern", "neutral") else "neutral"
+    if not stu or not text:
+        return jsonify(error="Pick a student and write a note"), 400
+    with _alock:
+        notes_list().append({"id": secrets.token_hex(5), "student_id": stu["student_id"], "student": stu["name"], "kind": kind,
+                             "note": text, "author": session.get("name", "Teacher"), "ts": now().isoformat(timespec="seconds")})
+        save_notes()
+    return jsonify(ok=True), 201
+
+
+@app.delete("/api/notes/<nid>")
+def notes_del(nid):
+    if (e := need_staff()):
+        return e
+    with _alock:
+        _acct["n"] = [n for n in notes_list() if n["id"] != nid]
+        save_notes()
+    return jsonify(ok=True)
+
+
+@app.get("/api/me/summary")
+def me_summary():
+    """What a student sees (own attendance + behaviour) or a parent sees (plus integrity alerts with photos)."""
+    rl = session.get("role")
+    if rl not in ("student", "parent"):
+        return jsonify(error="Portal is for student and parent logins"), 403
+    acct = accounts().get(session.get("code", ""), {})
+    ward = acct.get("ward")
+    stu = find_student(ward) if ward else None
+    if not stu:
+        return jsonify(error="Linked student not found"), 404
+    end = today()
+    start = (now() - timedelta(days=90)).strftime("%Y-%m-%d")
+    rows = store.att_range(start, end)
+    class_days = sorted({r["Date"] for r in rows})
+    mine = {r["Date"]: r for r in rows if r["Student ID"] == ward}
+    days = [{"date": d, "status": mine[d].get("Status") or "Present", "time": mine[d].get("Time", ""), "method": mine[d].get("Method", "")} if d in mine
+            else {"date": d, "status": "Absent", "time": "", "method": ""} for d in class_days]
+    present = sum(1 for x in days if x["status"] in ("Present", "Late"))
+    out = {"role": rl, "student": {"id": ward, "name": stu["name"]}, "viewer": acct.get("name", ""),
+           "attendance": {"days": days[::-1][:90], "present": present, "late": sum(1 for x in days if x["status"] == "Late"),
+                          "total": len(days), "percent": round(100 * present / len(days)) if days else None},
+           "behavior": [n for n in notes_list() if n["student_id"] == ward][-60:][::-1]}
+    if rl == "parent":
+        sess_rows = [s for s in store.exam_sessions() if s.get("student_code") == ward][:15]
+        out["exams"] = [{"id": s["id"], "started_at": s["started_at"], "ended_at": s.get("ended_at"), "strictness": s.get("strictness"),
+                         "candidate": s.get("candidate"),
+                         "events": [{"ts": e["ts"], "kind": e["kind"], "severity": e["severity"], "label": e.get("label"),
+                                     "detail": e.get("detail"), "evidence": e.get("evidence")} for e in store.exam_events(s["id"], 200)]}
+                        for s in sess_rows]
+    return jsonify(out)
+
+
 @app.get("/")
 def index():
     return send_from_directory(app.static_folder, "index.html")

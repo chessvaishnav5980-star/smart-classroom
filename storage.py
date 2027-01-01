@@ -173,7 +173,7 @@ class LocalStore:
                 return f.read()
         return None
 
-    def kv_get(self, key, default=None):
+    def kv_get(self, key, default=None, strict=False):
         return self._ejson("kv_" + re.sub(r"\W", "", key) + ".json", default)
 
     def kv_put(self, key, value):
@@ -304,7 +304,7 @@ class SupabaseStore(LocalStore):
     def exam_session_save(self, sess):
         super().exam_session_save(sess)
         try:
-            body = {k: sess.get(k) for k in ("id", "started_at", "ended_at", "candidate", "strictness", "summary")}
+            body = {k: sess.get(k) for k in ("id", "started_at", "ended_at", "candidate", "strictness", "summary", "student_code")}
             self._rest("POST", "exam_sessions", json=body, headers={"Prefer": "resolution=merge-duplicates"}).raise_for_status()
         except Exception:
             pass
@@ -348,13 +348,16 @@ class SupabaseStore(LocalStore):
                 data = None
         return data
 
-    def kv_get(self, key, default=None):
+    def kv_get(self, key, default=None, strict=False):
         try:
             r = self._rest("GET", "settings", params={"select": "value", "key": "eq." + key})
-            if r.ok and r.json():
-                return r.json()[0]["value"]
+            if r.ok:
+                return r.json()[0]["value"] if r.json() else default
+            if strict:
+                raise RuntimeError("settings table unreachable")
         except Exception:
-            pass
+            if strict:
+                raise
         return super().kv_get(key, default)
 
     def kv_put(self, key, value):

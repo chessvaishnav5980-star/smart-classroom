@@ -43,7 +43,7 @@
   <nav class="links" id="links" aria-label="Main">
     <span class="pill" id="pill"></span>
     <a href="#/home" data-v="home">Home</a><a href="#/live" data-v="live">Live</a><a href="#/modes" data-v="modes">Modes</a><a href="#/exam" data-v="exam">Exam</a><a href="#/register" data-v="register">Register</a>
-    <a href="#/students" data-v="students">Students</a><a href="#/reports" data-v="reports">Reports</a>
+    <a href="#/students" data-v="students">Students</a><a href="#/accounts" data-v="accounts">Accounts</a><a href="#/reports" data-v="reports">Reports</a>
   </nav>
   <div class="navr">
     <span class="chip hide-m" title="Arduino connection"><span class="dot" id="navDot"></span><span id="navTxt">Arduino offline</span></span>
@@ -180,11 +180,11 @@
   <div class="grid g2" style="margin-top:18px;align-items:start">
     <div class="card">
       <div id="exBanner" class="exban idle">IDLE · press Start</div>
-      <div class="cam" id="exWrap" style="aspect-ratio:4/3;background:#101820;position:relative;margin-top:10px"><video id="examVid" autoplay playsinline muted style="width:100%;height:100%;object-fit:cover;transform:scaleX(-1)"></video><canvas id="exOv" style="position:absolute;inset:0;width:100%;height:100%;transform:scaleX(-1);pointer-events:none"></canvas><div class="ph" id="examPh">Camera preview appears here</div></div>
-      <div class="row ctl" style="margin-top:14px"><button class="btn p" id="examStart">Start Anti-Cheat</button><button class="btn" id="examStop" disabled>End &amp; save session</button><button class="btn sm" id="exSim">Simulate alert</button><button class="btn sm" id="alarmTest">Test voice</button></div>
+      <div class="cam" id="exWrap" style="aspect-ratio:4/3;background:#101820;position:relative;margin-top:10px"><video id="examVid" autoplay playsinline muted style="width:100%;height:100%;object-fit:cover;transform:scaleX(-1)"></video><canvas id="exOv" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none"></canvas><div class="ph" id="examPh">Camera preview appears here</div></div>
+      <div class="row ctl" style="margin-top:14px"><button class="btn p" id="examStart">Start Anti-Cheat</button><button class="btn" id="examStop" disabled>End &amp; save session</button><button class="btn sm" id="exCheck">Check setup</button><button class="btn sm" id="exRecal" disabled>Recalibrate</button><button class="btn sm" id="exSim">Simulate alert</button><button class="btn sm" id="alarmTest">Test voice</button></div>
       <div class="grid g2" style="margin-top:14px;gap:12px">
         <div><label for="exStrict"><b>Strictness</b></label><select id="exStrict" style="width:100%;margin-top:6px;padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--card)"><option value="standard">Standard</option><option value="strict" selected>Strict (recommended)</option><option value="maximum">Maximum</option></select></div>
-        <div><label for="exCand"><b>Candidate / room (optional)</b></label><input id="exCand" maxlength="60" placeholder="e.g. Hall B · Seat 12" style="width:100%;margin-top:6px;padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--card)"></div>
+        <div><label for="exStu"><b>Student code (links alerts to the parent view)</b></label><input id="exStu" list="exStuList" maxlength="24" placeholder="e.g. P2180015" style="width:100%;margin-top:6px;padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--card)"><datalist id="exStuList"></datalist><label for="exCand" style="margin-top:8px;display:block"><b>Room / note (optional)</b></label><input id="exCand" maxlength="60" placeholder="e.g. Hall B · Seat 12" style="width:100%;margin-top:6px;padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--card)"></div>
       </div>
       <label class="row" style="margin-top:12px;gap:8px"><input type="checkbox" id="exMic" checked> <b>Listen for talking</b> <span class="muted">(level only, never recorded)</span></label>
       <div class="row" style="margin-top:14px;justify-content:space-between"><label for="alarmVol"><b>Siren / voice volume</b></label><b id="alarmVolText">60%</b></div>
@@ -192,7 +192,7 @@
       <div class="row" style="margin-top:10px;gap:10px"><button class="btn sm" id="alarmToggle">Disable voice alerts</button><button class="btn sm d" id="alarmStop" disabled>Silence siren</button><span class="muted" id="alarmState" aria-live="polite">Alarm ready</span></div>
     </div>
     <div class="stack">
-      <div class="card"><h3>Live detection</h3><div class="feed" id="examStatus" style="margin-top:12px"><div class="fi"><span>Engine</span><b>Not started</b></div></div></div>
+      <div class="card"><h3>Live detection</h3><div class="feed" id="examStatus" style="margin-top:12px;max-height:none;overflow:visible"><div class="fi"><span>Engine</span><b>Not started</b></div></div></div>
       <div class="card"><div class="row" style="justify-content:space-between"><h3>Alerts &amp; evidence</h3><span class="row" style="gap:8px"><a class="btn sm" id="exCsv" href="#" target="_blank">CSV</a><button class="btn sm" onclick="window.print()">Print</button></span></div><p class="muted" style="margin:6px 0 10px" id="exSum">No session yet.</p><div class="feed" id="examAlerts" style="max-height:380px;overflow:auto"><p class="muted">No alerts yet.</p></div></div>
       <div class="card"><h3>Past sessions</h3><div class="feed" id="exPast" style="margin-top:8px"><p class="muted">None yet.</p></div></div>
     </div>
@@ -540,6 +540,10 @@
           <div style="flex:1"><label for="fServo">Chair servo</label><select id="fServo"></select></div>
           <div style="flex:1"><label for="fFp">Fingerprint ID</label><input type="number" id="fFp" min="1" max="127" value="1" required></div>
         </div>
+        <div class="card" style="margin-top:14px;padding:14px"><b>Parent / guardian (optional, creates a parent login)</b>
+          <label for="fPName">Parent name</label><input type="text" id="fPName" maxlength="60" placeholder="Mr. Sharma">
+          <label for="fPPhone">Phone</label><input type="tel" id="fPPhone" maxlength="20" placeholder="98xxxxxxxx">
+          <label for="fPMail">Email</label><input type="email" id="fPMail" maxlength="80" placeholder="parent@email.com"></div>
         <button class="btn p" style="margin-top:18px;width:100%" type="submit">Save student</button>
       </form>
     </div>
@@ -580,6 +584,31 @@
 <section class="view" id="v-students">
   <div class="phead"><div><h2>Students</h2><p id="stuCount"></p></div><div style="width:min(300px,100%)"><input type="text" id="search" placeholder="Search name or ID"></div></div>
   <div class="grid g3" id="stuGrid"></div>
+</section>
+
+<!-- ================= ACCOUNTS ================= -->
+<section class="view" id="v-accounts">
+  <div class="phead"><div><h2>Accounts &amp; behaviour</h2><p>Logins for teachers, students and parents, plus behaviour notes parents can see.</p></div></div>
+  <div class="grid g2" style="align-items:start">
+    <div class="stack">
+      <div class="card" id="acTeacherCard"><h3>Teacher accounts <small class="tg">head only</small></h3>
+        <form id="acTeacherForm" class="row" style="gap:10px;flex-wrap:wrap;margin:10px 0"><input id="tCode" placeholder="Code e.g. MHTR00" maxlength="24" required style="flex:1;min-width:140px"><input id="tName" placeholder="Teacher name" maxlength="60" required style="flex:2;min-width:160px"><button class="btn p">Create</button></form>
+        <div id="acTeachers"></div></div>
+      <div class="card"><h3>Student &amp; parent logins</h3><p class="muted">Student login = student ID (e.g. P2180015). Parent login = PAR- + student ID.</p><div id="acOthers" style="max-height:420px;overflow:auto"></div></div>
+    </div>
+    <div class="card"><h3>Behaviour notes</h3>
+      <form id="noteForm" style="margin:10px 0"><label for="nStu">Student</label><select id="nStu" style="width:100%"></select>
+        <label for="nKind">Type</label><select id="nKind" style="width:100%"><option value="positive">Positive</option><option value="neutral">Note</option><option value="concern">Concern</option></select>
+        <label for="nText">Note (parents can read this)</label><textarea id="nText" rows="3" maxlength="500" required style="width:100%"></textarea>
+        <button class="btn p" style="margin-top:12px">Save note</button></form>
+      <div class="feed" id="nList" style="max-height:380px;overflow:auto"></div></div>
+  </div>
+</section>
+
+<!-- ================= PORTAL (students and parents) ================= -->
+<section class="view" id="v-portal">
+  <div class="phead"><div><h2 id="portalTitle">My record</h2><p id="portalSub"></p></div><button class="btn sm" onclick="window.print()">Print</button></div>
+  <div id="portalBody"></div>
 </section>
 
 <!-- ================= REPORTS ================= -->

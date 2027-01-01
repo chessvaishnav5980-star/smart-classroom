@@ -27,3 +27,20 @@ Without `APP_PASSWORD` the site refuses to work on purpose (so nobody can open i
 - Anti-cheat: Exam → Start. Keep the camera facing the student, well lit.
 
 Third-party: Human (vladmandic, MIT) vendored under `static/vendor/human/`.
+
+## 5. Logins (roles)
+| Who | Login code | Password | Can see |
+|---|---|---|---|
+| Head | (leave code empty) | `APP_PASSWORD` | everything, creates teacher accounts |
+| Teacher | e.g. `MHTR00` (typed by the head: Accounts page) | generated, shown once | everything except creating teachers |
+| Student | student ID, e.g. `P2180015` | generated when you register the student | own attendance + teacher notes |
+| Parent | `PAR-` + student ID, e.g. `PAR-P2180015` | generated when you add parent info at registration | ward's attendance, behaviour notes, exam alerts with photos |
+
+Passwords are stored scrambled and can only be reset (Accounts → Reset password). To link exam alerts to a student's parent, type the student code in Exam → "Student code" before Start.
+Accounts are stored in Supabase (`settings` table), so they survive Render restarts.
+
+## 6. Updating the site later
+GitHub repo → Add file → Upload files → drag the new folder contents (same names overwrite) → Commit. Render redeploys by itself.
+
+## 7. If anti-cheat says "AI detector files are missing"
+The exam page needs the folder `static/vendor/human/` (human.js + `models/` with 8 files). GitHub's web upload often skips big folders: open your repo, check that `static/vendor/human/models/centernet.bin` exists, upload that folder separately if not, and wait for Render to redeploy. The Exam page checks this itself and tells you exactly which file is missing.

@@ -1,5 +1,5 @@
 // Bump the cache name for each release so old installed copies are replaced.
-const V = 'smart-classroom-v8-nova-2';
+const V = 'smart-classroom-v11-check';
 const SHELL = ['/', '/css/style.css', '/js/app.js', '/js/proctor.js', '/icon.svg'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)));
